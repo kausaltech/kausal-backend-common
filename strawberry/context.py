@@ -18,6 +18,8 @@ from kausal_common.perf.perf_context import PerfContext
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from sentry_sdk.traces import Span as SentrySpan
+
     from kausal_common.asgi.types import ASGICommonScope
     from kausal_common.auth.tokens import TokenAuthResult
     from kausal_common.deployment.types import LoggedHttpRequest
@@ -39,6 +41,8 @@ class GraphQLContext:
     graphql_cache_key: str | None = field(init=False, default=None)
     graphql_cache_hit: bool = field(init=False, default=False)
     graphql_no_cache_reason: str | None = field(init=False, default=None)
+    sentry_request_span: SentrySpan | None = field(init=False, default=None)
+    """The Sentry span of the HTTP request (or WebSocket connection) carrying the operation."""
     op_started_at: float = field(default_factory=time.perf_counter_ns)
 
     def get_metric_attributes(self) -> dict[str, str]:

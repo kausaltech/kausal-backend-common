@@ -30,18 +30,6 @@ def _get_tracer_provider() -> TracerProvider:
     )
 
 
-def _init_sentry_otel() -> None:
-    from opentelemetry import trace
-    from opentelemetry.propagate import set_global_textmap
-    from sentry_sdk.integrations.opentelemetry.propagator import SentryPropagator
-    from sentry_sdk.integrations.opentelemetry.span_processor import SentrySpanProcessor
-
-    provider = _get_tracer_provider()
-    provider.add_span_processor(SentrySpanProcessor())
-    trace.set_tracer_provider(provider)
-    set_global_textmap(SentryPropagator())
-
-
 def _init_oltp_otel() -> None:
     try:
         from opentelemetry import trace
@@ -91,10 +79,9 @@ def init_django_telemetry():
 
 
 def init_traces():
-    oltp_traces_endpoint = os.getenv('OTEL_EXPORTER_OTLP_TRACES_ENDPOINT')
-    if not oltp_traces_endpoint:
-        _init_sentry_otel()
-    else:
+    # Sentry traces come from the Sentry SDK itself; an OpenTelemetry tracer provider
+    # is set up only when traces are exported over OTLP.
+    if os.getenv('OTEL_EXPORTER_OTLP_TRACES_ENDPOINT'):
         _init_oltp_otel()
 
 

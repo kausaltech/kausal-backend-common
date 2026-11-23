@@ -2,11 +2,9 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 from functools import wraps
-from typing import TYPE_CHECKING, cast
-from urllib.parse import urlparse
-
-from django.urls import reverse
+from typing import TYPE_CHECKING, Any, cast
 
 import sentry_sdk
 import sentry_sdk.integrations
@@ -15,33 +13,16 @@ from sentry_sdk.consts import DEFAULT_MAX_VALUE_LENGTH
 from kausal_common.context import get_project_id
 from kausal_common.deployment import coerce_bool, env_bool
 from kausal_common.deployment.types import is_development_environment
-from kausal_common.telemetry.traces import init_django_telemetry, otel_traces_enabled
+from kausal_common.sentry.startup import STARTUP_SPAN_OP
+from kausal_common.telemetry.traces import init_django_telemetry
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from sentry_sdk._types import Event, Hint
     from sentry_sdk.consts import Experiments
     from sentry_sdk.envelope import Envelope
     from sentry_sdk.integrations import Integration
-
-
-def strip_sensitive_cookies(req: dict):
-    hdr: dict = req.get('headers', {})
-    if not hdr:
-        return
-    if 'Cookie' in hdr:
-        hdr['Cookie'] = '[Filtered]'
-    cookies: dict = req.get('cookies') or {}
-    remove_cookies: list[str] = []
-    for key in cookies:
-        lkey = key.lower()
-        if 'token' in lkey or 'session' in lkey:
-            remove_cookies.append(key)
-    for key in remove_cookies:
-        if cookies[key]:
-            cookies[key] = '[Filtered]'
-    return
+    from sentry_sdk.types import Event, Hint
 
 
 _in_interactive_mode: bool | None = None
@@ -66,30 +47,10 @@ def is_in_interactive_mode():
     return _in_interactive_mode
 
 
-def before_send_transaction(event: Event, hint: Hint):
-    from kausal_common.deployment.health_check_view import HEALTH_CHECK_VIEW_NAMES
-
-    if is_in_interactive_mode():
-        return None
-
-    req: dict = event.get('request', None) or {}
-    if not req:
-        return event
-
-    exclude_paths: list[str] = []
-
-    for view_name in HEALTH_CHECK_VIEW_NAMES:
-        with contextlib.suppress(Exception):
-            exclude_paths.append(reverse(view_name))
-
-    url_string = req.get('url')
-    if url_string:
-        url = urlparse(url_string)
-        if url.path in exclude_paths:
-            return None
-
-    strip_sensitive_cookies(req)
-    return event
+# Health checks are polled constantly and say nothing about the application, so their
+# request spans are dropped. The server span is named after the request path, or, behind
+# some ASGI servers, after the full URL; ignore_spans matches the name at span start.
+HEALTH_CHECK_SPAN_NAME = re.compile(r'(?:[a-z]+://[^/]+)?/(?:livez|readyz|healthz)/?')
 
 
 def before_send(event: Event, hint: Hint):
@@ -127,7 +88,7 @@ def _wrap_method[F: Callable](func: F, op: str, get_desc: Callable | None = None
             desc = get_desc(*args, **kwargs)
         else:
             desc = None
-        with sentry_sdk.start_span(op=op, name=desc):
+        with sentry_sdk.start_span(name=desc or op, attributes={'sentry.op': op}):
             return func(*args, **kwargs)
 
     setattr(wrap_with_span, '_sentry_wrapped', True)  # noqa: B010
@@ -164,7 +125,8 @@ class NullTransport(sentry_sdk.Transport):
         client.spotlight.capture_envelope(envelope)
 
 
-DISABLED_DEFAULT_INTEGRATIONS = {'modules', 'argv', 'loguru', 'logging', 'graphene', 'strawberry', 'aiohttp', 'gql', 'tornado'}
+# Since sentry-sdk 3.0 the logging, Loguru and Strawberry integrations are no longer defaults.
+DISABLED_DEFAULT_INTEGRATIONS = {'modules', 'argv'}
 
 
 def _get_integrations() -> list[Integration]:
@@ -208,6 +170,30 @@ def _get_traces_sample_rate(spotlight_enabled: bool) -> float:
     return 0.1
 
 
+# Span ops that are never the root of a meaningful trace. A database query or cache
+# access outside any request or task (Django's startup checks, a management command)
+# would otherwise start a segment of its own, and all of them share the process's
+# default trace. sentry-sdk 2.x dropped spans that had no transaction around them.
+ORPHAN_SEGMENT_OP_PREFIXES = ('db', 'cache')
+
+
+def _make_traces_sampler(sample_rate: float) -> Callable[[dict[str, Any]], float]:
+    def traces_sampler(sampling_context: dict[str, Any]) -> float:
+        # Only called when a span starts a new segment.
+        parent_sampled: bool | None = sampling_context['parent_sampled']
+        if parent_sampled is not None:
+            return float(parent_sampled)
+        op = sampling_context['transaction_context']['op']
+        if op == STARTUP_SPAN_OP:
+            # A process starts rarely, and a slow start is worth seeing every time.
+            return 1.0
+        if isinstance(op, str) and op.startswith(ORPHAN_SEGMENT_OP_PREFIXES):
+            return 0.0
+        return sample_rate
+
+    return traces_sampler
+
+
 def init_sentry(dsn: str | None, deployment_type: str | None = None):
     from kausal_common.telemetry import init_telemetry
     from kausal_common.telemetry.metrics import init_django_metrics
@@ -236,25 +222,21 @@ def init_sentry(dsn: str | None, deployment_type: str | None = None):
     integrations = _get_integrations()
 
     experiments: Experiments = {'transport_http2': not bool(spotlight_url)}
-    if is_spotlight_enabled():
-        experiments['enable_logs'] = is_spotlight_enabled()
-        experiments['max_spans'] = 5000
 
     sentry_sdk.init(
         dsn=dsn,
         debug=env_bool('SENTRY_DEBUG', default=False),
         spotlight=spotlight_url,
         transport=transport,
-        send_default_pii=True,
-        traces_sample_rate=_get_traces_sample_rate(spotlight_url is not None),
-        profiles_sample_rate=1.0 if env_bool('SENTRY_PROFILING', default=False) else 0.0,
-        instrumenter='otel' if otel_traces_enabled() else None,
+        traces_sampler=_make_traces_sampler(_get_traces_sample_rate(spotlight_url is not None)),
+        profile_session_sample_rate=1.0 if env_bool('SENTRY_PROFILING', default=False) else 0.0,
+        profile_lifecycle='trace',
         release=release,
         integrations=integrations,
         default_integrations=False,
         environment=os.getenv('SENTRY_ENVIRONMENT', None) or deployment_type,
         server_name=os.getenv('NODE_NAME', None),
-        before_send_transaction=before_send_transaction,
+        ignore_spans=[HEALTH_CHECK_SPAN_NAME],
         before_send=before_send,
         max_value_length=4096 if spotlight_url else DEFAULT_MAX_VALUE_LENGTH,
         max_request_body_size='always' if spotlight_url else 'medium',

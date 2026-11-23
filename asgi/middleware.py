@@ -3,6 +3,7 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, cast
 
+import sentry_sdk
 from channels.auth import AuthMiddlewareStack
 from channels.db import sync_to_async  # pyright: ignore[reportAttributeAccessIssue]
 from channels.middleware import BaseMiddleware
@@ -11,6 +12,7 @@ from sentry_sdk.integrations.asgi import SentryAsgiMiddleware
 from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 
 from kausal_common.auth.tokens import authenticate_from_authorization_header, dangerously_force_authenticated_user
+from kausal_common.sentry.spans import apply_application_error_status
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -81,7 +83,14 @@ class GeneralRequestMiddleware(BaseMiddleware):
         with rc_meta.start_request(scope=scope) as sentry_scope:
             _rich_traceback_omit = True
             scope['sentry_scope'] = sentry_scope
-            return await super().__call__(scope, receive, send)  # pyright: ignore[reportArgumentType]
+            # The span the Sentry ASGI middleware opened for this request; it ends only after
+            # this middleware returns, by which time the response has been sent.
+            request_span = sentry_sdk.get_current_span()
+            try:
+                return await super().__call__(scope, receive, send)  # pyright: ignore[reportArgumentType]
+            finally:
+                if request_span is not None:
+                    apply_application_error_status(request_span)
 
 
 def HTTPMiddleware(inner: ASGIApplication) -> ASGIApplication:  # noqa: N802

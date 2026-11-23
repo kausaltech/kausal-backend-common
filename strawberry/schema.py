@@ -18,6 +18,8 @@ from rich.syntax import Syntax
 
 from kausal_common.graphene.merged_schema import GrapheneStrawberrySchema
 from kausal_common.models.types import copy_signature
+from kausal_common.sentry.spans import mark_application_error
+from kausal_common.strawberry.context import GraphQLContext
 
 if TYPE_CHECKING:
     from strawberry.extensions import SchemaExtension as StrawberrySchemaExtension
@@ -106,20 +108,47 @@ class Schema(ABC, GrapheneStrawberrySchema):
             extensions=extensions,
         )
 
+    @staticmethod
+    def _record_errors_on_request_span(execution_context: ExecutionContext, *, server_error: bool) -> None:
+        """
+        Mark the request's span with the operation's outcome.
+
+        Like an HTTP 4xx, an error caused by the request (invalid input, authentication,
+        permissions) leaves the span's status ok, so that the failure rate counts only
+        faults on our side; the outcome attribute still says the operation failed.
+
+        The status itself cannot be set here; see `mark_application_error()`.
+        """
+        ctx = execution_context.context
+        if not isinstance(ctx, GraphQLContext) or ctx.sentry_request_span is None:
+            return
+        span = ctx.sentry_request_span
+        span.set_attribute('graphql.operation.outcome', 'error')
+        if server_error:
+            mark_application_error(span)
+
     @override
     def process_errors(self, errors: list[GraphQLError], execution_context: ExecutionContext | None = None) -> None:
         errors_sent = 0
         errors_printed = 0
+        server_error = False
         for error in errors:
             path_str = '.'.join(str(part) for part in error.path) if error.path else 'unknown'
             if isinstance(error.original_error, (GraphQLError, PermissionDenied)):
                 logger.bind(graphql_path=path_str).warning('Client-side GraphQL error: {}', error.message)
                 continue
+            if error.original_error is not None:
+                # An exception from our code, as opposed to a GraphQLError raised on purpose or
+                # a parse or validation error.
+                server_error = True
             logger.opt(exception=error.original_error).bind(graphql_path=path_str).error(error)
             errors_printed += 1
             if error.original_error and errors_sent < 5:
                 sentry_sdk.capture_exception(error.original_error)
                 errors_sent += 1
+
+        if errors and execution_context is not None:
+            self._record_errors_on_request_span(execution_context, server_error=server_error)
 
         print_to_console = settings.DEBUG or ('pytest' in sys.modules)
 

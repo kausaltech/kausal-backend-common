@@ -144,12 +144,12 @@ def diagnostics_view(request):
     if not is_internal_ip(request.META.get('REMOTE_ADDR', '')):
         raise PermissionDenied('Not accessible externally')
     checks = {}
-    with sentry_sdk.start_span(op='diagnostics.check', name='database'):
+    with sentry_sdk.start_span(name='database', attributes={'sentry.op': 'diagnostics.check'}):
         checks['database'] = check_database()
-    with sentry_sdk.start_span(op='diagnostics.check', name='cache'):
+    with sentry_sdk.start_span(name='cache', attributes={'sentry.op': 'diagnostics.check'}):
         checks['cache'] = check_cache()
-    with sentry_sdk.start_span(op='diagnostics.check', name='gc.collect'):
+    with sentry_sdk.start_span(name='gc.collect', attributes={'sentry.op': 'diagnostics.check'}):
         checks['gc'] = check_garbage_collection()
-    with sentry_sdk.start_span(op='diagnostics.check', name='ram_usage'):
+    with sentry_sdk.start_span(name='ram_usage', attributes={'sentry.op': 'diagnostics.check'}):
         checks['memory'] = check_ram_usage()
     return Response(checks)

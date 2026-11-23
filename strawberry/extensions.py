@@ -21,7 +21,7 @@ import orjson
 import sentry_sdk
 from loguru import logger
 from sentry_sdk import metrics
-from sentry_sdk.tracing import Span, TransactionSource
+from sentry_sdk.traces import SegmentNameSource
 
 from kausal_common.deployment import env_bool, get_deployment_build_id
 from kausal_common.strawberry.context import GraphQLContext
@@ -32,8 +32,6 @@ if TYPE_CHECKING:
 
     from django.contrib.sessions.backends.base import SessionBase
     from graphql import ExecutionResult
-
-    from sentry_sdk.tracing import Transaction
 
     from kausal_common.asgi.types import ASGICommonScope
 
@@ -132,34 +130,50 @@ class LoggingTracingExtension(SchemaExtension[GraphQLContext]):
         return op_type.lower() if lower_case else op_type
 
     def configure_root_transaction(self) -> None:
-        scope = sentry_sdk.get_current_scope()
-        transaction: Transaction | None = scope.transaction
-        if not transaction:
-            return
         exec_ctx = self.execution_context
-
         name = exec_ctx.operation_name or '<unnamed>'
-        op_type = self.get_op_type(lower_case=True)
-        name = f'{name}'
 
-        transaction.op = f'http.graphql.{op_type}'
-        transaction.name = name
-        transaction.source = TransactionSource.CUSTOM
-        transaction.set_data('method', self.get_op_type(lower_case=False))
+        # Error events take their transaction name from the scope, which copied it from the
+        # request's segment span when the ASGI middleware started it. set_transaction_name()
+        # renames both, and the custom source keeps the ASGI event processor from replacing
+        # it with the request URL.
+        sentry_sdk.get_current_scope().set_transaction_name(name, source=SegmentNameSource.CUSTOM)
+
+        span = self.get_context().sentry_request_span
+        if span is None:
+            return
+
+        span.set_attribute('graphql.operation.name', name)
+        span.set_attribute('graphql.operation.type', self.get_op_type(lower_case=True))
 
         if sentry_sdk.get_client().spotlight:
-            transaction.set_data('graphql.document', exec_ctx.query)
-            transaction.set_data('graphql.variables', orjson.dumps(exec_ctx.variables or {}).decode('utf8'))
+            span.set_attribute('graphql.document', exec_ctx.query or '')
+            span.set_attribute('graphql.variables', orjson.dumps(exec_ctx.variables or {}).decode('utf8'))
 
         ctx = self.get_context()
         if ctx.referer:
-            transaction.set_tag('referer', ctx.referer)
+            span.set_attribute('http.request.header.referer', ctx.referer)
         if ctx.user is not None:
             token_auth = ctx.get_token_auth()
-            if token_auth is not None:
-                transaction.set_tag('auth.method', token_auth.token_type)
+            if token_auth is not None and token_auth.token_type:
+                span.set_attribute('auth.method', token_auth.token_type)
             else:
-                transaction.set_tag('auth.method', 'session')
+                span.set_attribute('auth.method', 'session')
+
+    def on_operation(self) -> Generator[None]:
+        # A request can be rejected before it is validated: authentication runs in
+        # on_operation, and a document that does not parse never reaches validation. Name the
+        # segment now if the client named the operation; on_validate fills in the rest.
+        name = self.execution_context.operation_name
+        if name:
+            sentry_sdk.get_current_scope().set_transaction_name(name, source=SegmentNameSource.CUSTOM)
+        # No child span has been opened yet, so the current span is the request's own.
+        # Schema.process_errors() records the outcome on it once errors are known.
+        span = sentry_sdk.get_current_span()
+        self.get_context().sentry_request_span = span
+        if span is not None:
+            span.set_attribute('graphql.operation.outcome', 'success')
+        yield None
 
     def on_validate(self) -> Generator[None]:
         """
@@ -178,15 +192,6 @@ class LoggingTracingExtension(SchemaExtension[GraphQLContext]):
         else:
             span_name = f'{op_type} <unnamed>'
 
-        start_span = sentry_sdk.start_span
-        current_span = sentry_sdk.get_current_span()
-        if current_span is not None and isinstance(current_span, Span):
-            transaction = current_span.containing_transaction
-        else:
-            transaction = None
-        if transaction is not None:
-            start_span = transaction.start_child
-
         query = self.execution_context.query
         if env_bool('LOG_GRAPHQL_QUERIES', default=False) and query:
             from rich.console import Console
@@ -199,7 +204,7 @@ class LoggingTracingExtension(SchemaExtension[GraphQLContext]):
             console.print(json.dumps(self.execution_context.variables, indent=2))
 
         with (
-            start_span(op='graphql.execute', name=span_name),
+            sentry_sdk.start_span(name=span_name, attributes={'sentry.op': 'graphql.execute'}),
             logger.contextualize(**self.get_log_context()),
             self.collect_execution_metrics(),
         ):
@@ -326,12 +331,15 @@ class ExecutionCacheExtension[Ctx: GraphQLContext](SchemaExtension[Ctx], ABC):
 
         span = sentry_sdk.get_current_span()
 
-        with enter('get query cache key'), sentry_sdk.start_span(op='graphql.cache.key', name='get query cache key'):
+        with (
+            enter('get query cache key'),
+            sentry_sdk.start_span(name='get query cache key', attributes={'sentry.op': 'graphql.cache.key'}),
+        ):
             cache_key = self.get_cache_key()
 
         result: ExecutionResult | None = None
         if cache_key is not None:
-            with sentry_sdk.start_span(op='graphql.cache.get', name='get query cache value'):
+            with sentry_sdk.start_span(name='get query cache value', attributes={'sentry.op': 'graphql.cache.get'}):
                 result = self.get_from_cache(cache_key)
 
         cache_reason = ''
@@ -347,8 +355,8 @@ class ExecutionCacheExtension[Ctx: GraphQLContext](SchemaExtension[Ctx], ABC):
             cache_res = 'hit'
             color = 'green'
 
-        if span is not None and isinstance(span, Span):
-            span.set_tag('cache', cache_res)
+        if span is not None:
+            span.set_attribute('cache', cache_res)
 
         self.log('INFO', 'cache [%s]%s[/]%s' % (color, cache_res, cache_reason))
         if result is not None:
