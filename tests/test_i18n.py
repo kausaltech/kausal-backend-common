@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from django.utils import translation
 from pydantic import ConfigDict, PrivateAttr
 
 import pytest
@@ -227,6 +228,48 @@ def test_translated_string_from_modeltrans_ignores_another_fields_keys():
         'en': 'Avoided',
         'es-US': 'Evitadas',
     }
+
+
+def test_translated_string_from_modeltrans_leaves_out_an_empty_primary_language():
+    """A text written only in another language's tab must not read back as None in the primary one."""
+    row = ModeltransRow(description='', i18n={'description_fi': 'Kuvaus'})
+
+    ts = pydantic.get_translated_string_from_modeltrans(row, 'description', 'en')
+
+    assert ts.i18n == {'fi': 'Kuvaus'}
+    with translation.override('en'):
+        assert str(ts) == 'Kuvaus'
+    with translation.override('fi'):
+        assert str(ts) == 'Kuvaus'
+
+
+def test_str_skips_a_none_value_stored_for_the_active_language():
+    """Snapshots stored before the reader fix still hold None for the primary language."""
+    ts = TranslatedString(default_language='en', en=None, fi='Kuvaus')  # type: ignore[call-overload]
+
+    with translation.override('en'):
+        assert str(ts) == 'Kuvaus'
+
+
+def test_str_of_a_string_with_no_text_is_empty():
+    ts = TranslatedString(default_language='en', en=None)  # type: ignore[call-overload]
+
+    with translation.override('en'):
+        assert str(ts) == ''
+
+
+def test_modeltrans_attrs_without_primary_text_keep_the_translation():
+    """The non-strict writer leaves the column empty, keeps the translation and does not modify its input."""
+    with set_i18n_context('en', ['fi']):
+        ts = TranslatedString(default_language='en', fi='Kuvaus')
+
+    field_val, i18n = pydantic.get_modeltrans_attrs_from_str(ts, 'description', 'en', strict=False)
+
+    assert field_val == ''
+    assert i18n == {'description_fi': 'Kuvaus'}
+    assert ts.i18n == {'fi': 'Kuvaus'}
+    row = ModeltransRow(description=field_val, i18n=i18n)
+    assert pydantic.get_translated_string_from_modeltrans(row, 'description', 'en').i18n == {'fi': 'Kuvaus'}
 
 
 def test_with_translation_preserves_other_languages():

@@ -191,14 +191,19 @@ class TranslatedString:
         if default_language is None:
             raise DefaultLanguageNotProvidedError()
         dl = default_language
-        if dl in self.i18n:
-            return self.i18n[dl]
+        i18n = {lang: value for lang, value in self.i18n.items() if value is not None}
+        if dl in i18n:
+            return i18n[dl]
         if '-' in dl:
             lang, _ = dl.split('-')
-            if lang in self.i18n:
-                return self.i18n[lang]
-        if 'en' in self.i18n:
-            return self.i18n['en']
+            if lang in i18n:
+                return i18n[lang]
+        if 'en' in i18n:
+            return i18n['en']
+        # A text written only in some other language (e.g. in the editor's tab for it) is still
+        # better shown than replaced with an error.
+        if i18n:
+            return next(iter(i18n.values()))
         raise Exception('Default translation not available for: %s' % self.default_language)
 
     def t(self, lang: str) -> str | None:
@@ -240,10 +245,12 @@ class TranslatedString:
         if lang:
             lang = convert_language_code(lang, 'iso')
 
-        if lang not in self.i18n:
+        # Never return None: `str()` raises TypeError on it, failing the whole request.
+        ret = self.i18n.get(lang) if lang else None
+        if ret is None:
+            if all(value is None for value in self.i18n.values()):
+                return ''
             ret = self.get_fallback()
-        else:
-            ret = self.i18n[lang]
         return ret
 
     def __repr__(self):
@@ -251,7 +258,7 @@ class TranslatedString:
 
     def __rich_repr__(self):
         if self.default_language:
-            yield self.i18n[self.default_language]
+            yield self.i18n.get(self.default_language)
             yield 'language', self.default_language
         else:
             yield self.i18n
@@ -353,10 +360,11 @@ def get_modeltrans_attrs_from_str(
             else:
                 if strict:
                     raise Exception("Field '%s' does not have a value in language %s (%s)" % (field_name, default_lang, s.i18n))
-                logger.warning("Field '%s' does not have a value in language %s (%s)", field_name, default_lang)
-                s.i18n[default_lang] = ''
+                logger.warning("Field '%s' does not have a value in language %s (%s)", field_name, default_lang, s.i18n)
 
-        field_val = s.i18n[default_lang]
+        # With no primary-language text the column stays empty and the translations still go to
+        # `i18n`. The caller's TranslatedString is not modified.
+        field_val = s.i18n.get(default_lang, '')
     else:
         field_val = s
 
@@ -382,7 +390,10 @@ def get_translated_string_from_modeltrans(
     prefix; a remainder that is not a language code belongs to some other field and is skipped.
     """
     langs = {}
-    langs[convert_language_code(primary_language, 'iso')] = getattr(obj, field_name)
+    # An empty plain column means there is no primary-language text, not that the text is None.
+    # Putting it in anyway made a TranslatedString whose `str()` was None in the primary language.
+    if primary_value := getattr(obj, field_name):
+        langs[convert_language_code(primary_language, 'iso')] = primary_value
     i18n: dict[str, str] = obj.i18n or {}  # type: ignore
     prefix = f'{field_name}_'
     for key, val in i18n.items():
