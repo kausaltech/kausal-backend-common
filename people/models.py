@@ -164,7 +164,7 @@ class BasePerson(index.Indexed, ClusterableModel):
         photo_hash = hashlib.md5(photo, usedforsecurity=False).hexdigest()
         try:
             image = ImageFile(io.BytesIO(photo), 'avatar.jpg')
-            self.image.save('avatar.jpg', image)
+            self.image.save('avatar.jpg', image, save=False)
             update_fields += ['image', 'image_height', 'image_width', 'image_cropping']
         except Exception as e:
             logger.exception('Failed to set avatar for person', exc_info=e, **{'person.id': self.id})

@@ -10,7 +10,7 @@ from social_core.backends.oauth import OAuthAuth
 from social_core.backends.okta_openidconnect import OktaOpenIdConnect
 from social_core.exceptions import AuthAlreadyAssociated, AuthForbidden
 
-from kausal_common.auth.msgraph import get_user_photo
+from kausal_common.auth.msgraph import get_user_photo_with_etag
 from kausal_common.deployment import env_bool
 from kausal_common.users.models import uuid_to_username
 
@@ -181,42 +181,32 @@ def create_or_update_user(backend, details, user, *args, **kwargs):
 
 
 def update_avatar(backend, details, user, *args, **kwargs):
+    """Set the user's person image from their Entra ID profile photo."""
     if backend.name != 'azure_ad':
         return
     if user is None:
         return
-
-    logger.info('Updating user photo (uuid=%s, email=%s)' % (user.uuid, details.get('email')))
-
-    photo = None
-    try:
-        photo = get_user_photo(user)
-    except Exception as e:
-        logger.error('Failed to get user photo: %s' % str(e))
-        capture_exception(e)
-
-    if not photo:
-        logger.info('No photo found (uuid=%s, email=%s)' % (user.uuid, details.get('email')))
+    person = user.get_corresponding_person()
+    if person is None:
+        return
+    # An image without an ETag was uploaded by hand or came from Gravatar;
+    # don't replace it.
+    if person.image and not person.image_msgraph_etag:
         return
 
-    # FIXME
-    """
-    person = user.get_corresponding_person()
-    if person:
-        try:
-            person.set_avatar(photo.content)
-        except Exception as e:
-            logger.error('Failed to set avatar for person %s: %s' % (str(person), str(e)))
-            capture_exception(e)
-
-    profile = UserProfile.get_for_user(user)
+    old_etag = person.image_msgraph_etag if person.image else None
     try:
-        if not profile.avatar or profile.avatar.read() != photo.content:
-            profile.avatar.save('avatar.jpg', io.BytesIO(photo.content))  # type: ignore
+        photo = get_user_photo_with_etag(user, old_etag=old_etag)
     except Exception as e:
-        logger.error('Failed to set user profile photo: %s' % str(e))
+        logger.exception('Failed to get user photo (uuid=%s)' % user.uuid)
         capture_exception(e)
-    """
+        return
+
+    if photo is None or photo.value is None:
+        return
+
+    logger.info('Updating person photo from Entra ID (uuid=%s, person=%s)' % (user.uuid, person.pk))
+    person.set_avatar(photo.value.content, msgraph_etag=photo.etag)
 
 
 def store_end_session_url(details, backend, response, user=None, *args, **kwargs):

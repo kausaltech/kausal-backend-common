@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 import requests
 from loguru import logger
@@ -28,47 +28,47 @@ def graph_get(resource: str, token: str) -> requests.Response:
     return requests.get('https://graph.microsoft.com/v1.0/%s' % resource, headers=headers, timeout=5)
 
 
-def graph_get_json(resource: str, token: str) -> dict[str, Any]:
-    res = graph_get(resource, token)
-    res.raise_for_status()
-    return res.json()
-
-
-def get_user_data(user: User, principal_name: str | None = None) -> dict[str, Any] | None:
-    token = _get_token(user)
-    if not token:
-        return None
-    if principal_name:
-        resource = 'users/%s' % principal_name
-    else:
-        resource = 'me/'
-    data = graph_get_json(resource, token)
-    return data
+# Statuses that mean "no photo for this user right now" rather than a fault on our side:
+# 404 when the user has no photo, 401 when the stored token has expired or lacks consent.
+PHOTO_UNAVAILABLE_STATUSES = frozenset({401, 404})
 
 
 @dataclass
 class UserPhoto:
     value: requests.Response | None
+    """The photo, or None if it has not changed since `old_etag`."""
     etag: str | None
 
 
+def _photo_unavailable(res: requests.Response, user: User) -> bool:
+    if res.status_code not in PHOTO_UNAVAILABLE_STATUSES:
+        return False
+    logger.info('No Graph photo available (HTTP %d) for user %s' % (res.status_code, user.uuid))
+    return True
+
+
 def get_user_photo_with_etag(user: User, old_etag: str | None = None) -> UserPhoto | None:
+    """
+    Fetch the user's Entra ID profile photo from Microsoft Graph.
+
+    Returns None if the user has no photo or Graph refuses the token. Any other
+    HTTP error is raised.
+    """
     token = _get_token(user)
     if not token:
         return None
 
-    data = graph_get_json('me/photo', token)
-    etag = data.get('@odata.mediaEtag', None)
+    res = graph_get('me/photo', token)
+    if _photo_unavailable(res, user):
+        return None
+    res.raise_for_status()
+    etag = res.json().get('@odata.mediaEtag', None)
     logger.debug('New ETag: %s; old ETag: %s' % (etag, old_etag))
     if old_etag and old_etag == etag:
         return UserPhoto(value=None, etag=etag)
 
     out = graph_get('me/photo/$value', token)
-    if out.status_code == 404:
+    if _photo_unavailable(out, user):
         return None
+    out.raise_for_status()
     return UserPhoto(value=out, etag=etag)
-
-
-def get_user_photo(user: User) -> requests.Response | None:
-    photo = get_user_photo_with_etag(user)
-    return photo.value if photo else None
