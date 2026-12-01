@@ -9,7 +9,7 @@ FROM caddy:2 AS caddy
 #
 FROM ${base_image} AS base
 
-ARG POSTGRESQL_MAJOR_VERSION=18
+ARG POSTGRESQL_MAJOR_VERSION=19
 ARG ubuntu_codename="resolute"
 
 ARG runtime_deps="libpq5 gettext \
@@ -56,7 +56,7 @@ RUN --mount=type=cache,target=/var/cache/apt,sharing=locked <<EOT
   apt-get update -qq
   echo Installing PostgreSQL client libraries
   apt-get install -qq --no-install-recommends -y \
-    postgresql-client-17 postgresql-client-18
+    postgresql-client-18 postgresql-client-19
   rm -rf /var/lib/apt/lists/*
 EOT
 
