@@ -166,6 +166,8 @@ def _relationship(field: models.Field | ForeignObjectRel) -> Relationship | None
     elif isinstance(forward, models.ForeignKey):
         for left, right in forward.related_fields:
             source, destination = (right, left) if reverse else (left, right)
+            assert source.column is not None
+            assert destination.column is not None
             result.joins.append(
                 ColumnJoin(
                     column=source.column,
