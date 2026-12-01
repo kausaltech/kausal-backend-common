@@ -19,6 +19,7 @@ from kausal_common.mcp import django_models
 @pytest.fixture
 def discovery(monkeypatch):
     with isolate_apps('django.contrib.contenttypes', 'django.contrib.messages', 'kausal_common.mcp.tests') as registry:
+        assert registry is not None
         registry.register_model('contenttypes', ContentType)
 
         class Parent(models.Model):  # noqa: DJ008 - schema-only fixture
