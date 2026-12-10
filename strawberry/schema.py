@@ -90,7 +90,12 @@ class Schema(ABC, GrapheneStrawberrySchema):
         from strawberry.extensions.parser_cache import ParserCache
         from strawberry.extensions.validation_cache import ValidationCache
 
+        from .perf_profiler import PerfProfilerExtension, perf_profiling_enabled
+
         extensions = super().get_extensions(sync=sync)
+        if sync and perf_profiling_enabled():
+            # First, so that its operation hook also sees the queries of the other extensions.
+            extensions.insert(0, PerfProfilerExtension())
         extensions.extend([
             ParserCache(maxsize=100),
             ValidationCache(maxsize=100),

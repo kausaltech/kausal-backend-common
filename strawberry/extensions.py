@@ -277,19 +277,27 @@ class ExecutionCacheExtension[Ctx: GraphQLContext](SchemaExtension[Ctx], ABC):
     @abstractmethod
     def get_cache_key_parts(self) -> list[str] | None: ...
 
+    def get_uncacheable_reason(self) -> str | None:
+        """Return why the operation must not be cached, or None if it may be."""
+        if self.get_context().graphql_perf_profiling:
+            # A cached result would have nothing to profile, and the profile must not be cached.
+            return 'performance is being profiled'
+        if env_bool('DISABLE_GRAPHQL_CACHE', default=False):
+            return 'cache disabled by env variable'
+        if self.execution_context.operation_type != OperationType.QUERY:
+            return 'not a query'
+        if self.get_user() is not None:
+            return 'user authenticated'
+        return None
+
     def get_cache_key(self):
         exec_ctx = self.execution_context
         if not exec_ctx.query:
             return None
 
-        if env_bool('DISABLE_GRAPHQL_CACHE', default=False):
-            self.set_reason('cache disabled by env variable')
-            return None
-        if exec_ctx.operation_type != OperationType.QUERY:
-            self.set_reason('not a query')
-            return None
-        if self.get_user() is not None:
-            self.set_reason('user authenticated')
+        reason = self.get_uncacheable_reason()
+        if reason is not None:
+            self.set_reason(reason)
             return None
 
         other_parts = self.get_cache_key_parts()

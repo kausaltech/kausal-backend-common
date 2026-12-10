@@ -41,6 +41,8 @@ class GraphQLContext:
     graphql_cache_key: str | None = field(init=False, default=None)
     graphql_cache_hit: bool = field(init=False, default=False)
     graphql_no_cache_reason: str | None = field(init=False, default=None)
+    graphql_perf_profiling: bool = field(init=False, default=False)
+    """The operation is being profiled per field; see `kausal_common.strawberry.perf_profiler`."""
     sentry_request_span: SentrySpan | None = field(init=False, default=None)
     """The Sentry span of the HTTP request (or WebSocket connection) carrying the operation."""
     op_started_at: float = field(default_factory=time.perf_counter_ns)
