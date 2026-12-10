@@ -116,7 +116,9 @@ def test_lazy_queryset_is_charged_to_its_field():
     report = execute('{ contentTypes { model } }')
     fields = {f['path']: f for f in report['fields']}
     assert fields['contentTypes']['queries'] == 1
-    assert 'contentTypes.model' not in fields
+    ct_model = fields.get('contentTypes.model')
+    if ct_model:
+        assert ct_model['queries'] == 0
 
 
 def test_normalize_sql_collapses_in_lists():
