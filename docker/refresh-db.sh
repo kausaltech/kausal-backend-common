@@ -59,8 +59,11 @@ sql() {
 
 terminate_other_sessions() {
     # The app pods keep connections open, which would block the DROP statements.
+    # Only client sessions are terminated: the app role may not signal autovacuum
+    # workers, and a waiting DROP cancels autovacuum on its own.
     echo "SELECT count(pg_terminate_backend(pid)) FROM pg_stat_activity
-          WHERE datname = current_database() AND pid <> pg_backend_pid();" | sql -t
+          WHERE datname = current_database() AND pid <> pg_backend_pid()
+            AND backend_type = 'client backend';" | sql -t
 }
 
 reset_schema() {
