@@ -19,6 +19,7 @@ def get_allowed_cors_headers() -> list[str]:
         'sentry-trace',
         'baggage',
         'tracecontext',
+        'traceparent',
         'tracestate',
         'referer',
         'forwarded',
