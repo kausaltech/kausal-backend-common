@@ -5,6 +5,7 @@ from functools import cache
 from typing import TYPE_CHECKING, Literal, cast
 
 from loguru import logger
+from social_core.exceptions import AuthResponseError
 
 from kausal_common.const import IS_PATHS, IS_WATCH
 
@@ -154,7 +155,6 @@ def authenticate_devtool_id_token(authorization: str) -> TokenAuthResult | None:
     if issuer.rstrip('/') != endpoint.rstrip('/'):
         return None
 
-    from social_core.exceptions import AuthTokenError
     from social_django.models import UserSocialAuth
     from social_django.utils import load_strategy
 
@@ -164,7 +164,7 @@ def authenticate_devtool_id_token(authorization: str) -> TokenAuthResult | None:
     try:
         claims = backend.decode_and_validate_id_token(token, None)
         backend.validate_temporal_claims(claims)
-    except AuthTokenError as e:
+    except AuthResponseError as e:
         error = TokenAuthError(id='invalid_token', description=str(e))
         logger.warning(f'Devtool token rejected: {error}')
         return TokenAuthResult(error=error)

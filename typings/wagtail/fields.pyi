@@ -24,24 +24,24 @@ class RichTextField(models.TextField[_RTF_ST, _RTF_GT], Generic[_RTF_ST, _RTF_GT
     def get_searchable_content(self, value): ...
     def extract_references(self, value) -> Generator[None]: ...
 
-type StreamFieldNamedBlock = tuple[str, Block[Any]]
+type StreamFieldNamedBlock = tuple[str, Block[Any]] | tuple[str, int]
 type StreamFieldBlocks = Block[Any] | type[Block[Any]] | Sequence[StreamFieldNamedBlock]
 
 class StreamField[GT: StreamValue | None = StreamValue](models.Field[Any, GT]):
     stream_block: StreamBlock
 
-    @classmethod
-    def __new__(
-        cls,
-        block_types: StreamFieldBlocks,
-        use_json_field: bool = True,
-        min_num: int | None = None,
-        max_num: int | None = None,
-        block_counts: dict[str, dict[str, int]] | None = None,
-        blank: bool = False,
-        null: bool = False,
-        **kwargs,
-    ) -> Self: ...
+    # @classmethod
+    # def __new__(
+    #     cls,
+    #     block_types: StreamFieldBlocks,
+    #     use_json_field: bool = True,
+    #     min_num: int | None = None,
+    #     max_num: int | None = None,
+    #     block_counts: dict[str, dict[str, int]] | None = None,
+    #     blank: bool = False,
+    #     null: bool = False,
+    #     **kwargs,
+    # ) -> Self: ...
     def __init__(
         self,
         block_types: StreamFieldBlocks,

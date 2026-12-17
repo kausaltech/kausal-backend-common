@@ -8,7 +8,7 @@ from loguru import logger
 from sentry_sdk import capture_exception
 from social_core.backends.oauth import OAuthAuth
 from social_core.backends.okta_openidconnect import OktaOpenIdConnect
-from social_core.exceptions import AuthAlreadyAssociated, AuthForbidden
+from social_core.exceptions import AuthAssociationError, AuthCredentialError
 
 from kausal_common.auth.msgraph import get_user_photo_with_etag
 from kausal_common.deployment import env_bool
@@ -20,13 +20,15 @@ if TYPE_CHECKING:
     from social_core.backends.base import BaseAuth
     from social_django.models import UserSocialAuth
     from social_django.storage import BaseDjangoStorage
+    from social_django.strategy import DjangoStrategy
 
 logger = logger.bind(name='auth.pipeline')
 
 
 def log_login_attempt(backend: BaseAuth, details: dict[str, Any], *args, **kwargs):
     response = kwargs.get('response', {})
-    request = kwargs['request']
+    request = cast('DjangoStrategy', backend.strategy).request
+    assert request is not None
 
     host = request.get_host()
     id_parts = ['backend=%s' % backend.name, 'host=%s' % host]
@@ -109,7 +111,7 @@ def associate_existing_social_user(backend: BaseAuth, uid: str, response: dict[s
             save_new_uid = True
     if social:
         if user and social.user != user:
-            raise AuthAlreadyAssociated(backend)
+            raise AuthAssociationError(backend)
         if not user:
             user = social.user
         elif save_new_uid:
@@ -234,4 +236,4 @@ def validate_user_password(strategy, backend, user, *args, **kwargs):
 
     password = strategy.request_data()['password']
     if user is None or not user.check_password(password) or not user.is_active:
-        raise AuthForbidden(backend)
+        raise AuthCredentialError(backend)

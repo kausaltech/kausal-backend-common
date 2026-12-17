@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import typing
 import warnings
+from typing import Any
 from uuid import UUID
 
 # from django.contrib.auth.models import AnonymousUser
@@ -723,7 +724,7 @@ class BaseSourceReferenceSerializer(serializers.ModelSerializer[DatasetSourceRef
     dataset = UuidSlugRelatedField[Dataset](queryset=Dataset.objects.all(), required=False)
     data_source = UuidSlugRelatedField[DataSource](queryset=DataSource.objects.all())
 
-    def to_internal_value(self, data: dict[str, typing.Any]) -> DatasetSourceReference:
+    def to_internal_value(self, data: dict[str, typing.Any]) -> dict[str, Any]:
         data = dict(data)
         # The parameters in the context come from the API endpoint URL
         dataset_uuid = self.context.get('dataset_uuid')

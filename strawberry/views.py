@@ -14,7 +14,7 @@ from strawberry.channels.handlers.http_handler import ChannelsResponse
 from strawberry.django.views import GraphQLView as StrawberryGraphQLView
 from strawberry.http.temporal_response import TemporalResponse
 
-import orjson
+import meteorjson
 from starlette.requests import Request as StarletteRequest
 
 from kausal_common.const import WILDCARD_DOMAINS_HEADER
@@ -67,7 +67,7 @@ class GraphQLView[Context: GraphQLContext = GraphQLContext](StrawberryGraphQLVie
         return get_base_context(request, response)
 
     def decode_json(self, data: str | bytes) -> object:
-        return orjson.loads(data)
+        return meteorjson.loads(data)
 
     def encode_json(self, data: object) -> str:
         errors = []
@@ -78,7 +78,7 @@ class GraphQLView[Context: GraphQLContext = GraphQLContext](StrawberryGraphQLVie
             return ' '.join(['__INVALID__' * 10])
 
         opts = None
-        ret = orjson.dumps(data, option=opts, default=serialize_unknown)
+        ret = meteorjson.dumps(data, option=opts, default=serialize_unknown)
         if errors:
             from rich import print_json
 
@@ -115,7 +115,7 @@ class SyncGraphQLHTTPConsumer[Context: GraphQLContext = GraphQLContext](Strawber
     async def run(  # type: ignore[override]
         self,
         request: ChannelsRequest,
-        context: Context | None = UNSET,
+        context: Context = UNSET,
         root_value: Any | None = UNSET,
     ) -> ChannelsResponse | MultipartChannelsResponse:
         if request.method and request.method.lower() == 'options':

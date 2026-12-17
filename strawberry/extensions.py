@@ -17,7 +17,7 @@ from strawberry.exceptions import StrawberryGraphQLError
 from strawberry.extensions import SchemaExtension as StrawberrySchemaExtension
 from strawberry.types.graphql import OperationType
 
-import orjson
+import meteorjson
 import sentry_sdk
 from loguru import logger
 from sentry_sdk import metrics
@@ -148,7 +148,7 @@ class LoggingTracingExtension(SchemaExtension[GraphQLContext]):
 
         if sentry_sdk.get_client().spotlight:
             span.set_attribute('graphql.document', exec_ctx.query or '')
-            span.set_attribute('graphql.variables', orjson.dumps(exec_ctx.variables or {}).decode('utf8'))
+            span.set_attribute('graphql.variables', meteorjson.dumps(exec_ctx.variables or {}).decode('utf8'))
 
         ctx = self.get_context()
         if ctx.referer:

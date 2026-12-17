@@ -3,6 +3,7 @@
 import time
 import uuid
 from typing import Any
+from unittest.mock import Mock
 
 from django.contrib.auth import get_user_model
 
@@ -54,7 +55,7 @@ def devtool_sso(settings, monkeypatch) -> None:
     settings.SOCIAL_AUTH_KAUSAL_DEVTOOL_OIDC_ENDPOINT = ISSUER
     settings.SOCIAL_AUTH_KAUSAL_DEVTOOL_KEY = CLIENT_ID
     settings.SOCIAL_AUTH_KAUSAL_DEVTOOL_ID_TOKEN_ISSUER = ISSUER
-    monkeypatch.setattr(KausalDevtoolAuth, 'get_remote_jwks_keys', lambda _self: [_jwk()])
+    monkeypatch.setattr(KausalDevtoolAuth, 'get_jwks_keys', Mock(return_value=[_jwk()]))
 
 
 @pytest.fixture

@@ -54,7 +54,9 @@ def make_jinja_environment(
         loader=FileSystemLoader(dirs),
         extensions=['jinja2.ext.i18n'],
     )
-    trans = DjangoTranslation(get_language(), translations_domain)
+    lang = get_language()
+    assert lang is not None
+    trans = DjangoTranslation(lang, translations_domain)
     env.install_gettext_callables(  # type: ignore[attr-defined]
         gettext=trans.gettext,
         ngettext=trans.ngettext,
