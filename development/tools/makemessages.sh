@@ -75,7 +75,7 @@ run_notifications() {
   [ -f babel.cfg ] && [ -f locale/notifications.pot ] || return 0
   pybabel -q extract -F babel.cfg --input-dirs=. -o locale/notifications.pot \
     --ignore-dirs='.* _* private kausal_common node_modules e2e-tests' \
-    --add-location=file --no-wrap
+    --add-location=file --no-wrap --add-comments=Translators:
   pybabel -q update -D notifications -i locale/notifications.pot -d locale --no-wrap
 }
 
